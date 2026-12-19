@@ -1,0 +1,54 @@
+# Standalone HTTPS variant; deploy.sh supplies the domain and password hash.
+services:
+  app:
+    extends:
+      file: deploy/app.yaml
+      service: app
+    build:
+      context: .
+    environment:
+      FORWARDED_ALLOW_IPS: "${KINO_NET_PREFIX:-172.30.243}.2"
+    networks:
+      backend:
+        ipv4_address: "${KINO_NET_PREFIX:-172.30.243}.3"
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      KINO_DOMAIN: "${KINO_DOMAIN:?Set KINO_DOMAIN via deploy.sh}"
+      KINO_PASSWORD_HASH: "${KINO_PASSWORD_HASH:?Set KINO_PASSWORD_HASH via deploy.sh}"
+    ports:
+      - "${KINO_BIND:-0.0.0.0}:${KINO_HTTP_PORT:-80}:80"
+      - "${KINO_BIND:-0.0.0.0}:${KINO_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      default: {}
+      backend:
+        ipv4_address: "${KINO_NET_PREFIX:-172.30.243}.2"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/apps/http/servers/"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+networks:
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: "${KINO_NET_PREFIX:-172.30.243}.0/29"
+volumes:
+  caddy_data:
+  caddy_config:

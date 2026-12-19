@@ -1,0 +1,25 @@
+{
+	skip_install_trust
+}
+
+{$KINO_DOMAIN} {
+	# Uploads carry a short-lived hosting session token instead of Basic auth.
+	# FastAPI checks this token and the same-origin header before reading bytes.
+	@film {
+		method PUT
+		path /api/film
+		header Authorization "Bearer *"
+	}
+	handle @film {
+		reverse_proxy app:8765
+	}
+
+	handle {
+		basic_auth {
+			kino {$KINO_PASSWORD_HASH}
+		}
+		reverse_proxy app:8765 {
+			header_up -Authorization
+		}
+	}
+}

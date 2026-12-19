@@ -1,0 +1,21 @@
+# Only runtime code and bundled assets enter the build context.
+**
+!requirements.txt
+!kino/__init__.py
+!kino/main.py
+!kino/room.py
+!web/*.js
+!web/index.html
+!web/style.css
+!static/OFL.txt
+!static/manrope-*.woff2
+!static/mark.svg
+!static/microphone.js
+!static/poster.jpg
+!static/ru.vtt
+!static/sintel.mp4
+!static/trailer.jpg
+!static/trailer.mp4
+!static/vendor/Apache-2.0.txt
+!static/vendor/hls-LICENSE.txt
+!static/vendor/hls-*.min.mjs

@@ -1,0 +1,12 @@
+# Local mode only. For a public server use ./deploy.sh followed by a domain.
+services:
+  app:
+    extends:
+      file: deploy/app.yaml
+      service: app
+    build:
+      context: .
+    ports:
+      - target: 8765
+        published: "${KINO_PORT:-8765}"
+        host_ip: 127.0.0.1

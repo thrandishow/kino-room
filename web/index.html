@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101012">
+  <title>Киновечер — смотрим вместе</title>
+  <link rel="icon" href="/static/mark.svg">
+  <style>/* THEME */</style>
+</head>
+<body data-status="connecting">
+  <header><div class="wrap top">
+    <div class="brand"><img src="/static/mark.svg" width="37" height="37" alt="">Киновечер</div>
+    <div class="room-label"><i data-icon="lock"></i><span id="roomName">Домашний зал</span><button class="icon" id="rename" data-icon="edit" aria-label="Переименовать комнату" hidden></button></div>
+    <div class="actions">
+      <button class="action gold" id="invite" disabled><i data-icon="userPlus"></i>Пригласить</button>
+      <button id="profile" aria-label="Мой профиль и комнаты"><span id="myFace"></span><i data-icon="down"></i></button>
+    </div>
+  </div></header>
+  <main class="wrap layout">
+    <section class="cinema" aria-label="Совместный просмотр">
+      <div id="stage" class="stage paused" tabindex="0" aria-label="Видеоплеер">
+        <video playsinline preload="metadata" disablepictureinpicture poster="/static/poster.jpg"></video>
+        <div id="cover" aria-hidden="true"></div>
+        <div class="shade"></div>
+        <div class="badge"><span></span><b id="status" role="status">Подключение…</b></div>
+        <button id="mainPlay" aria-label="Смотреть" data-icon="play"></button>
+        <div id="notice" role="status" hidden></div>
+        <div id="externalPrompt" hidden>
+          <span>Видео с сайта <b id="externalDomain"></b></span>
+          <button id="acceptLink" class="action gold"><i data-icon="play"></i>Смотреть вместе</button>
+          <small>При просмотре сайт увидит ваш IP-адрес.</small>
+        </div>
+        <div class="controls">
+          <input type="range" id="seek" min="0" max="100" step="0.01" value="0" aria-label="Перемотка фильма">
+          <div class="bar">
+            <button id="play" class="icon" data-icon="play" aria-label="Смотреть"></button>
+            <button id="back" class="icon skip" data-icon="back" aria-label="Назад на 10 секунд"></button>
+            <button id="forward" class="icon skip" data-icon="forward" aria-label="Вперёд на 10 секунд"></button>
+            <button id="mute" class="icon" data-icon="volume" aria-label="Выключить звук фильма"></button>
+            <input id="volume" type="range" min="0" max="100" value="75" aria-label="Громкость фильма">
+            <div class="time"><span id="elapsed">0:00</span><span class="sep">/</span><span id="total">–:––</span></div>
+            <div class="spacer"></div>
+            <button id="captions" class="icon" data-icon="cc" aria-label="Русские субтитры" aria-pressed="true"></button>
+            <button id="theater" class="icon" data-icon="theater" aria-label="Кинорежим" aria-pressed="false"></button>
+            <button id="full" class="icon" data-icon="full" aria-label="На весь экран"></button>
+          </div>
+        </div>
+      </div>
+      <div class="titlebar">
+        <div class="description"><h1 id="filmTitle">Синтел</h1><div id="meta">2010 <em></em> Фэнтези <em></em> Короткометражный фильм</div></div>
+        <button id="choose" class="action secondary" hidden><i data-icon="folder"></i>Выбрать фильм</button>
+      </div>
+      <p class="story" id="story">Синтел отправляется на поиски маленького дракона, которого однажды спасла.</p>
+      <div class="foot"><button id="help"><i data-icon="keys"></i>Горячие клавиши</button><button id="credits">О фильме <i data-icon="info"></i></button></div>
+    </section>
+    <aside aria-label="Общение">
+      <section class="voice">
+        <div class="heading"><h2>В комнате</h2><span id="count">0</span><div class="spacer"></div><button class="icon" id="audioSettings" aria-label="Настройки голосового чата" data-icon="sliders"></button></div>
+        <ul id="members"></ul>
+        <div class="audio-actions"><button id="mic" class="action secondary" aria-pressed="false" disabled><i data-icon="micOff"></i><span>Включить микрофон</span></button><button class="action secondary" id="listen" aria-label="Отключить голоса" aria-pressed="false" data-icon="phones"></button></div>
+        <button id="unlock" class="text-link" hidden>Нажмите, чтобы услышать собеседников</button>
+      </section>
+      <section class="chat">
+        <div class="heading"><h2 id="chatHeading">Чат</h2><div class="spacer"></div><button id="collapse" class="icon" aria-label="Свернуть чат" aria-expanded="true" data-icon="down"></button></div>
+        <div id="chatBody">
+          <div id="empty" class="empty">
+            <svg width="66" height="51" viewBox="0 0 66 51" fill="none" aria-hidden="true"><path d="M35 17H48Q59 17 59 28V33Q59 40 54 42L55 49 45 44H35Q24 44 24 33V28Q24 17 35 17Z" fill="#303034" stroke="#56565b" stroke-width="1.5"/><path d="M19 5H34Q46 5 46 17V23Q46 34 34 34H23L11 41 13 32Q7 29 7 22V17Q7 5 19 5Z" fill="#232325" stroke="#f1ba6d" stroke-width="1.6" stroke-linejoin="round"/><g fill="#f1ba6d"><circle cx="19" cy="20" r="1.8"/><circle cx="26.5" cy="20" r="1.8"/><circle cx="34" cy="20" r="1.8"/></g><path d="M53 8H61M57 4V12M4 35L1 38" stroke="#f1ba6d" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <strong>Пока тихо</strong><span>Напишите первое сообщение</span>
+          </div>
+          <ol id="messages" aria-live="polite" aria-label="Сообщения" hidden></ol>
+          <form id="chatForm"><input placeholder="Сообщение…" aria-label="Сообщение" id="message" maxlength="500" autocomplete="off"><button id="send" class="icon" data-icon="send" aria-label="Отправить" disabled></button></form>
+        </div>
+      </section>
+    </aside>
+  </main>
+  <dialog id="modal" aria-labelledby="dialogTitle">
+    <div class="heading"><h2 id="dialogTitle"></h2><div class="spacer"></div><button class="icon" data-icon="close" id="close" aria-label="Закрыть"></button></div>
+    <section id="sound" hidden>
+      <label for="inputDevice">Микрофон</label><select id="inputDevice"><option value="">Системный микрофон</option></select>
+      <label for="voiceVolume">Громкость собеседников · <span id="level">85%</span></label>
+      <input id="voiceVolume" type="range" min="0" max="100" value="85">
+      <label for="voiceMeter">Входящий звук</label><meter id="voiceMeter" min="0" max="1" value="0"></meter>
+      <p class="hint">Голоса передаются через сервер без записи. Громкость фильма настраивается отдельно в плеере.</p>
+      <button class="action gold wide" type="button" id="soundDone">Готово</button>
+    </section>
+    <section id="choosePanel" hidden>
+      <form id="urlForm" novalidate>
+        <label for="filmUrl">Ссылка на фильм</label>
+        <div class="urlRow">
+          <input type="url" id="filmUrl" placeholder="https://…/film.mp4" required maxlength="3000" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="linkHelp urlError">
+          <button class="action gold" id="openUrl">Смотреть</button>
+        </div>
+        <div role="alert" id="urlError" hidden></div>
+        <p class="hint" id="linkHelp">Прямая HTTPS-ссылка на MP4, WebM или HLS (.m3u8). Адрес будет виден всем в комнате.</p>
+      </form>
+      <div class="divider">или</div>
+      <label id="drop" for="file">
+        <input id="file" type="file" accept="video/mp4,video/webm,.m4v">
+        <i data-icon="upload"></i><strong id="fileTitle">Выбрать файл</strong>
+        <span>MP4 или WebM · до 8 ГиБ</span>
+      </label>
+      <div id="fileError" role="alert" hidden></div>
+      <p class="hint">После загрузки фильм будет доступен всем участникам. Сервер хранит временную копию, пока существует комната.</p>
+      <button class="action gold wide" id="publish" hidden disabled>Загрузить для всех</button>
+      <div id="progress" hidden><progress id="progressBar" aria-label="Загрузка файла" max="100" value="0"></progress><span id="percent"></span><button class="icon" id="cancelUpload" aria-label="Отменить загрузку" data-icon="close"></button></div>
+      <h3>Встроенное видео</h3>
+      <button class="pick" id="demo"><img src="/static/poster.jpg" alt=""><span>Синтел<small>Фильм · 14:48 · русские субтитры</small></span><i data-icon="play"></i></button>
+      <button class="pick" id="trailer"><img src="/static/trailer.jpg" alt=""><span>Синтел<small>Трейлер · 0:52</small></span><i data-icon="play"></i></button>
+    </section>
+    <section id="sharing" hidden>
+      <p>Участники по ссылке смогут смотреть фильм, управлять плеером и разговаривать. В комнате до 8 мест.</p>
+      <label for="shareUrl">Ссылка на комнату</label><input id="shareUrl" readonly>
+      <button class="action gold wide" id="copy"><i data-icon="copy"></i><span>Скопировать ссылку</span></button>
+      <p class="hint" id="localHint" hidden>Локальная ссылка откроется только на этом компьютере. Для других устройств нужен доступный им HTTPS-адрес сервера.</p>
+    </section>
+    <form id="nameForm" hidden><label for="nameField">Название комнаты</label><input id="nameField" required maxlength="36"><button class="action gold wide">Сохранить</button></form>
+    <form id="profileForm" hidden>
+      <label for="nickname">Ваше имя</label><input id="nickname" required maxlength="24" autocomplete="off">
+      <div id="faces" role="group" aria-label="Аватар"></div><button class="action gold wide">Сохранить</button>
+      <a href="/" target="_blank" rel="noopener" class="action secondary wide"><i data-icon="plus"></i>Создать новую комнату</a>
+      <button class="text-link danger" type="button" id="leave">Выйти из этой комнаты</button>
+    </form>
+    <section id="helpPanel" hidden><dl><dt>Просмотр / пауза</dt><dd>Пробел</dd><dt>Перемотка на 5 секунд</dt><dd>← &nbsp; →</dd><dt>Звук фильма</dt><dd>M</dd><dt>Микрофон</dt><dd>V</dd><dt>Во весь экран</dt><dd>F</dd><dt>Кинорежим</dt><dd>T</dd><dt>Субтитры</dt><dd>C</dd></dl></section>
+    <section id="about" hidden><p>«Синтел» (2010), режиссёр Колин Леви. Проект Durian, короткометражный анимационный фильм студии Blender Institute.</p><p>Фильм, трейлер и кадр для обложки:<br>© copyright Blender Foundation | <a href="https://durian.blender.org/" target="_blank" rel="noreferrer">durian.blender.org</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a></p></section>
+    <section id="problem" hidden><p id="issue"></p><a class="action gold wide" href="/">Создать комнату</a><button class="text-link" id="retry">Войти снова</button></section>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script nonce="__NONCE__" type="module">/* CLIENT */</script>
+</body>
+</html>

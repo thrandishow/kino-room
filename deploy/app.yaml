@@ -1,0 +1,17 @@
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 25s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; r = u.urlopen('http://127.0.0.1:8765/', timeout=3); assert b'filmUrl' in r.read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
