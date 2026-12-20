@@ -36,6 +36,8 @@ def test_local_only_by_default():
     assert len(app['ports']) == 1 and app['ports'][0]['host_ip'] == '127.0.0.1'
     assert app['ports'][0]['target'] == 8765 and 'ALL' in app['cap_drop']
     assert app['restart'] == 'unless-stopped' and app['healthcheck']['test']
+    assert '/healthz' in ' '.join(app['healthcheck']['test'])
+    assert 'python' not in ' '.join(app['healthcheck']['test'])
 
 
 def test_https_routes_only_via_proxy():

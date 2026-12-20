@@ -4,7 +4,7 @@
 
 {$KINO_DOMAIN} {
 	# Uploads carry a short-lived hosting session token instead of Basic auth.
-	# FastAPI checks this token and the same-origin header before reading bytes.
+	# The Go server checks this token and the same-origin header before reading bytes.
 	@film {
 		method PUT
 		path /api/film

@@ -1,4 +1,4 @@
--r requirements.txt
+websockets>=15,<18
 httpx>=0.28,<1
 pytest>=8,<10
 playwright>=1.54,<2

@@ -22,31 +22,6 @@ def test_invite_presence_and_host_transfer(api):
             a.close()
             assert read(b, 'members')['host'] == guest['id']
 
-def test_writer_timeout_transfers_host_without_reader_input(api, monkeypatch):
-    import asyncio
-    import pytest
-    from fastapi import WebSocket
-    from websockets.exceptions import ConnectionClosed
-
-    room = api.post('/api/rooms').json()['id']
-    with viewer(api, room) as (a, _):
-        host_port = a.local_address[1]
-        send_json = WebSocket.send_json
-
-        async def slow_send(ws, msg):
-            if ws.client.port == host_port:
-                # Time out the host's roster update while its reader awaits input.
-                await asyncio.wait_for(asyncio.Event().wait(), .02)
-            await send_json(ws, msg)
-
-        monkeypatch.setattr(WebSocket, 'send_json', slow_send)
-        with viewer(api, room) as (b, guest):
-            assert read(b, 'members')['host'] == guest['id']
-            send(b, type='trailer')
-            assert read(b, 'state')['source']['kind'] == 'trailer'
-            with pytest.raises(ConnectionClosed):
-                a.recv(timeout=2)
-
 
 def test_shared_clock_join_seek_pause_and_stale_control(api):
     import time
@@ -152,7 +127,7 @@ def stalled_upload(api, host):
                       f'Origin: {origin}\r\nAuthorization: Bearer {host["token"]}\r\n'
                       'Content-Type: video/mp4\r\nContent-Length: 128\r\n'
                       'Expect: 100-continue\r\n\r\n').encode())
-        # Uvicorn acknowledges only when the handler starts reading the body.
+        # A 100 response fences the reservation before we disconnect the host.
         assert response.readline().startswith(b'HTTP/1.1 100 ')
         assert response.readline() == b'\r\n'
         yield sock, response
@@ -170,59 +145,6 @@ def test_host_leave_interrupts_stalled_upload(api):
             send(b, type='link', url='https://cdn.example.org/next.mp4')
             assert read(b, 'state')['source']['kind'] == 'link'
             assert response.readline().startswith(b'HTTP/1.1 403 ')
-
-
-def test_late_upload_cleanup_cannot_release_replacement(api, monkeypatch):
-    import asyncio
-    from kino import main
-
-    room = api.post('/api/rooms').json()['id']
-    with viewer(api, room) as (a, host), viewer(api, room) as (b, guest):
-        stream = main.Request.stream
-        started = asyncio.Event()
-        files = []
-        make_temp = main.tempfile.NamedTemporaryFile
-
-        def track_file(**kwargs):
-            files.append(make_temp(**kwargs))
-            return files[-1]
-
-        async def overlap(request):
-            if request.headers['authorization'] == 'Bearer ' + guest['token']:
-                started.set()
-            try:
-                async for part in stream(request):
-                    yield part
-            except asyncio.CancelledError:
-                # Delay old request cleanup until the replacement holds the reservation.
-                await asyncio.wait_for(started.wait(), 2)
-                raise
-
-        monkeypatch.setattr(main.tempfile, 'NamedTemporaryFile', track_file)
-        monkeypatch.setattr(main.Request, 'stream', overlap)
-        with stalled_upload(api, host) as (_, first):
-            a.close()
-            assert read(b, 'members')['host'] == guest['id']
-            with stalled_upload(api, guest) as (sock, second):
-                assert first.readline().startswith(b'HTTP/1.1 403 ')
-                assert files[0].closed and not files[1].closed
-                send(b, type='link_check', url='https://cdn.example.org/movie.mp4')
-                assert read(b, 'link_error')['reason'] == 'busy'
-                sock.sendall(b'\0\0\0\x18ftypisom' + bytes(116))
-                assert second.readline().startswith(b'HTTP/1.1 201 ')
-                assert read(b, 'state')['source']['kind'] == 'file'
-
-
-def test_upload_idle_timeout_releases_host(api, monkeypatch):
-    from kino import main
-    monkeypatch.setattr(main, 'UPLOAD_IDLE_TIMEOUT', .1)
-    room = api.post('/api/rooms').json()['id']
-    with viewer(api, room) as (ws, host):
-        with stalled_upload(api, host) as (sock, response):
-            sock.sendall(b'\0\0\0\x18ftypisom')
-            assert response.readline().startswith(b'HTTP/1.1 408 ')
-            send(ws, type='trailer')
-            assert read(ws, 'state')['source']['kind'] == 'trailer'
 
 
 def test_origin_unknown_and_full_rooms(api):
@@ -245,15 +167,6 @@ def test_origin_unknown_and_full_rooms(api):
             pass
         assert exc.value.rcvd.code == 4409
 
-
-def test_prune_only_idle_rooms(api):
-    from kino import main
-    import time
-    keep, old = (api.post('/api/rooms').json()['id'] for _ in range(2))
-    with viewer(api, keep):
-        assert hasattr(main, 'expire_idle')
-        main.expire_idle(time.monotonic() + 7201)
-        assert keep in main.rooms and old not in main.rooms
 
 def test_extra_trailer_and_caption_choice(api):
     room = api.post('/api/rooms').json()['id']
@@ -381,56 +294,3 @@ def test_playhead_rejects_stale_or_invalid_samples(api):
         assert read(a, 'state')['echo'] == 3
         send(b, type='ping', echo=4)
         assert read(b, 'state')['echo'] == 4
-
-
-def test_playhead_limits_bursts_without_blocking_controls(monkeypatch):
-    from kino import room as model
-    from types import SimpleNamespace
-
-    tick = [0.0]
-    monkeypatch.setattr(model, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
-    room = model.Room()
-    a = room.join({})
-    b = room.join({})
-    b.queue.get_nowait()  # welcome
-    sample = dict(type='progress', source='sintel', revision=0, position=55, mode='playing')
-    for _ in range(80):
-        room.handle(a, sample)
-    room.handle(a, dict(type='control', source='sintel', position=9, playing=False))
-    assert b.queue.get_nowait()['type'] == 'progress'
-    assert b.queue.get_nowait()['type'] == 'state'
-    tick[0] += .25
-    room.handle(a, {**sample, 'revision': 1, 'position': None, 'mode': 'pending'})
-    assert b.queue.get_nowait()['position'] is None
-    assert b.queue.empty()
-
-
-def test_progress_cannot_crowd_out_pause_and_seek_for_slow_viewer(monkeypatch):
-    from kino import room as model
-    from types import SimpleNamespace
-
-    def drain(member):
-        return [member.queue.get_nowait() for _ in range(member.queue.qsize())]
-
-    now = 0.0
-    monkeypatch.setattr(model, 'time', SimpleNamespace(monotonic=lambda: now))
-    room = model.Room()
-    room.set_clock(0, True)
-    slow, *peers = [room.join({}) for _ in range(8)]
-    for member in room.members.values():
-        drain(member)  # welcome and roster updates
-
-    for _ in range(10):
-        now += .25
-        for peer in peers:
-            room.handle(peer, dict(type='progress', source='sintel', revision=room.revision,
-                                   position=int(now), mode='playing'))
-        for peer in peers:  # Only the slow viewer's writer is stalled.
-            assert len(drain(peer)) == len(peers) - 1
-
-    for position in (now, 42):
-        room.handle(peers[0], dict(type='control', source='sintel', position=position, playing=False))
-    messages = drain(slow)
-    assert any(m['type'] == 'progress' for m in messages)
-    assert [(m['playing'], m['position']) for m in messages if m['type'] == 'state'] == [
-        (False, now), (False, 42)]

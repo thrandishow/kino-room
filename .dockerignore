@@ -1,9 +1,13 @@
 # Only runtime code and bundled assets enter the build context.
 **
-!requirements.txt
-!kino/__init__.py
-!kino/main.py
-!kino/room.py
+!go.mod
+!go.sum
+!main.go
+!hub.go
+!room.go
+!media.go
+!frontend.go
+!licenses/*.txt
 !web/*.js
 !web/index.html
 !web/style.css

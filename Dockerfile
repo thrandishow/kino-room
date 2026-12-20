@@ -1,14 +1,17 @@
-FROM python:3.12-slim-bookworm
-
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-WORKDIR /app
-COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir -r requirements.txt && python -m pip check
-COPY kino/ ./kino/
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY *.go ./
 COPY web/ ./web/
 COPY static/ ./static/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/kino-room .
 
-# Large temporary videos use the container filesystem, not a RAM-backed tmpfs.
+FROM alpine:3.23
+# Videos use disk-backed /tmp; no source tree or compiler in the final image.
+COPY --from=build /out/kino-room /usr/local/bin/kino-room
+COPY licenses/ /usr/share/licenses/kino-room/
 USER 10001:10001
 EXPOSE 8765
-CMD ["python", "-m", "uvicorn", "kino.main:app", "--host", "0.0.0.0", "--port", "8765", "--workers", "1", "--ws", "websockets-sansio", "--ws-max-size", "16384", "--no-access-log", "--timeout-graceful-shutdown", "15"]
+ENTRYPOINT ["/usr/local/bin/kino-room"]
+CMD ["-listen", "0.0.0.0:8765"]

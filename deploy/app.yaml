@@ -7,7 +7,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as u; r = u.urlopen('http://127.0.0.1:8765/', timeout=3); assert b'filmUrl' in r.read()"]
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8765/healthz"]
       interval: 15s
       timeout: 5s
       retries: 4

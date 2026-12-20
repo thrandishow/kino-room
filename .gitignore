@@ -8,4 +8,8 @@ __pycache__/
 *.key
 *.pem
 *.zip
+/kino-room
+/.kino-bin/
+*.test
+*.crt
 .DS_Store

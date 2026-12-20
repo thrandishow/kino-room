@@ -1,35 +1,47 @@
-"""Run the actual ASGI stack on an ephemeral loopback socket."""
-import json
-import socket
-import threading
-import time
+"""Run the actual Go executable on its own ephemeral loopback port."""
 from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import selectors
+import subprocess
 
 import httpx
 import pytest
-import uvicorn
 from websockets.sync.client import connect
 
 
 @pytest.fixture(scope="session")
-def base_url():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        config = uvicorn.Config("kino.main:app", ws="websockets-sansio", log_level="warning")
-        config.load()
-        server = uvicorn.Server(config)
-        worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        worker.start()
+def base_url(tmp_path_factory):
+    root = Path(__file__).resolve().parents[1]
+    if os.environ.get("KINO_TEST_BINARY"):
+        binary = Path(os.environ["KINO_TEST_BINARY"]).resolve(strict=True)
+    else:
+        binary = tmp_path_factory.mktemp("bin") / "kino-room"
+        subprocess.run(["go", "build", "-o", binary, "."], cwd=root, check=True)
+    where = tmp_path_factory.mktemp("server")
+    env = {**os.environ, "TMPDIR": str(where), "FORWARDED_ALLOW_IPS": ""}
+    server = subprocess.Popen([binary, "-listen", "127.0.0.1:0"], cwd=where, env=env,
+                              stdout=subprocess.PIPE, text=True)
+    assert server.stdout is not None
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(server.stdout, selectors.EVENT_READ)
+            assert selector.select(10), 'server did not start'
+        url = server.stdout.readline().strip()
+        assert url.startswith("http://127.0.0.1:") and url.split(":")[-1].isdigit(), url
+        yield url
+    finally:
+        server.terminate()
         try:
-            deadline = time.monotonic() + 8
-            while not server.started:
-                assert worker.is_alive() and time.monotonic() < deadline, 'server did not start'
-                time.sleep(.01)
-            yield url
+            assert server.wait(timeout=12) == 0
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+            raise
         finally:
-            server.should_exit = True
-            worker.join(timeout=8)
+            server.stdout.close()
+        assert not list(where.glob("kinoroom-*"))
 
 
 @pytest.fixture
