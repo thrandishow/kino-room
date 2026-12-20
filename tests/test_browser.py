@@ -210,8 +210,13 @@ def test_link_embedded_player_and_consent(pages, base_url):
     expect(guest.locator('#acceptLink')).to_be_visible()
     assert guest_requests == []
     eventually(host,'document.querySelector("video").currentTime > .25')
+    for p in (host, guest):
+        expect(p.locator('#time-1')).to_have_attribute('data-mode', 'playing')
+        expect(p.locator('#time-2')).to_have_text('–:––')
+    assert guest_requests == []
     guest.click('#acceptLink')
     eventually(guest,'document.querySelector("video").currentTime > .1')
+    expect(host.locator('#time-2')).to_have_attribute('data-mode', 'playing')
     assert guest_requests and requested and set(requested)=={address}
     for p in (host, guest):
         assert p.eval_on_selector('video','e=>e.duration >50 && e.duration < 55')
@@ -354,3 +359,92 @@ def test_hls_vod_plays_through_same_controls(pages, tmp_path):
     a.click('#trailer')
     for p in (a,b):
         eventually(p,'document.querySelector("video").duration > 50')
+
+
+def test_members_show_each_actual_video_position(pages):
+    a = pages()
+    a.click('#invite')
+    invite = a.locator('#shareUrl').input_value()
+    a.click('#close')
+    b = pages(invite, width=320)
+    for p in (a, b):
+        expect(p.locator('#members .member-time')).to_have_text(['0:00', '0:00'], timeout=3200)
+        assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    # Seek the guest's native element only; this deliberately bypasses shared controls.
+    # The next regular clock resync will correct it, but the report must show the split.
+    b.eval_on_selector('video', 'v => {v.currentTime = 83.3}')
+    for p in (a, b):
+        expect(p.locator('#members .member-time')).to_have_text(['0:00', '1:23'], timeout=1600)
+    assert a.eval_on_selector('video', 'v => v.currentTime') == 0
+    b.locator('#seek').press('Home')
+    b.click('#mainPlay')
+    if a.eval_on_selector('video', 'v => v.paused'):
+        a.click('#mainPlay')
+    for p in (a, b):
+        eventually(p, 'document.querySelector("video").currentTime > 1.2')
+        expect(p.locator('#members .member-time[data-mode="playing"]')).to_have_count(2)
+    a.click('#play')
+    for p in (a, b):
+        eventually(p, 'document.querySelector("video").paused')
+        expect(p.locator('#members .member-time[data-mode="paused"]')).to_have_count(2)
+    a.locator('#seek').press('Home')
+    a.locator('#seek').press('ArrowRight')
+    for p in (a, b):
+        expect(p.locator('#members .member-time')).to_have_text(['0:05', '0:05'])
+        expect(p.locator('#status')).to_have_text('Синхронно')
+    b.click('#mic')
+    expect(a.locator('#members .active')).to_have_count(1)
+    expect(a.locator('#members .member-time')).to_have_text(['0:05', '0:05'])
+    b.click('#mic')
+    b.reload()
+    expect(b.locator('#members .member-time')).to_have_text(['0:05', '0:05'])
+    a.click('#choose')
+    a.click('#trailer')
+    for p in (a, b):
+        expect(p.locator('#members .member-time')).to_have_text(['0:00', '0:00'])
+
+
+def test_playhead_expires_and_does_not_follow_reused_slot(pages, api, base_url):
+    from conftest import viewer, send
+    room = api.post('/api/rooms').json()['id']
+    a = pages(base_url + '/#' + room, width=320)
+    with viewer(api, room, 'Проверка длинного имени') as (b, guest):
+        send(b, type='progress', source='sintel', revision=guest['state']['revision'],
+             position=3723, mode='buffering')
+        timer = a.locator('#members .member-time').last
+        expect(timer).to_have_text('1:02:03')
+        expect(timer).to_have_attribute('data-mode', 'buffering')
+        expect(a.locator('#status')).to_have_text('Разное время', timeout=1500)
+        assert timer.evaluate('e => e.offsetWidth >= e.scrollWidth && e.closest("li").scrollWidth <= e.closest("li").clientWidth')
+        expect(timer).to_have_text('–:––', timeout=8000)
+        expect(a.locator('#status')).to_have_text('На связи')
+        send(b, type='progress', source='sintel', revision=guest['state']['revision'],
+             position=21, mode='paused')
+        expect(timer).to_have_text('0:21')
+    expect(a.locator('#members li')).to_have_count(1)
+    with viewer(api, room, 'Новый гость') as (_, replacement):
+        assert replacement['id'] == guest['id']
+        expect(a.locator('#members .member-time')).to_have_text(['0:00', '–:––'])
+
+
+def test_subtitles_stay_clear_of_visible_controls(pages):
+    p = pages()
+    expect(p.locator('.member-time')).to_have_text('0:00')
+    # The demo contains a real subtitle at 04:12. Native automatic placement
+    # ignores the HTML controls overlaid on top of the video.
+    p.locator('#seek').evaluate('e=>{e.value="252.25";e.dispatchEvent(new Event("change"))}')
+    expect(p.locator('.member-time')).to_have_text('4:12')
+    for width in (1320, 390, 320, 1320):
+        p.set_viewport_size({'width':width, 'height':864})
+        eventually(p, """(() => {
+          const stage=document.querySelector('#stage'), v=document.querySelector('video');
+          const cue=v.textTracks[0].activeCues?.[0];
+          if (!cue || cue.snapToLines || !Number.isFinite(cue.line)) return false;
+          const y=stage.clientHeight*cue.line/100;
+          const play=document.querySelector('#mainPlay').getBoundingClientRect();
+          const top=stage.getBoundingClientRect().top;
+          return y < document.querySelector('.controls').offsetTop &&
+            (y+12 < play.top-top || y > play.bottom-top);
+        })()""", seconds=1.5)
+    p.click('#captions')
+    assert p.eval_on_selector('video','e=>e.textTracks[0].mode') == 'disabled'

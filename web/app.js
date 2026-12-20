@@ -42,17 +42,75 @@ $('copy').onclick=async()=>{
 };
 function changeStatus(status) {
   document.body.dataset.status=status;
-  $('status').textContent=({connecting:'Подключение…',online:'Синхронно',offline:'Нет соединения'})[status];
+  if (status!=='online') resetTimes();
+  $('status').textContent=({connecting:'Подключение…',online:'На связи',offline:'Нет соединения'})[status];
   for (const id of ['invite','mic','choose','rename','send','play','seek','mainPlay','back','forward']) $(id).disabled=status!=='online';
   $('send').disabled=!online() || !$('message').value.trim();
 }
+// Use each video element's last observation, never the projected room clock.
+// A sample can't move another player. Existing rows stay intact during playback.
+let lastReport = null;
+const progressLabels = {playing:'Смотрит', paused:'На паузе', buffering:'Загрузка', pending:'Нет данных о просмотре'};
+function updateTime(node, mode, position) {
+  const text = stamp(position);
+  if (node.dataset.mode === mode && node.textContent === text) return;
+  node.dataset.mode = mode;
+  node.seconds = position;
+  node.textContent = text;
+  node.title = mode === 'pending' ? progressLabels[mode] : `${progressLabels[mode]} · ${text}`;
+  node.setAttribute('aria-label', node.title);
+}
+function resetTimes() {
+  lastReport = null;
+  for (const node of $('members').querySelectorAll('.member-time')) {
+    clearTimeout(node.expiry);
+    updateTime(node,'pending',null);
+  }
+}
+function receiveTime(msg) {
+  if (msg.source !== clock?.source.id || msg.revision !== clock.revision || msg.id === me) return;
+  const node = $('time-'+msg.id);
+  if (!node) return;
+  updateTime(node, msg.mode, msg.position);
+  // Stop showing old data if a background tab freezes but its socket stays open.
+  clearTimeout(node.expiry);
+  node.expiry = setTimeout(()=>updateTime(node,'pending',null), 6000);
+}
+function syncBadge() {
+  const timers = [...$('members').querySelectorAll('.member-time')];
+  const times = timers.map(t => t.seconds).filter(Number.isFinite);
+  // One second can be just rounding or a sample still in transit.
+  const apart = times.length > 1 && Math.max(...times) - Math.min(...times) >= 2;
+  const together = times.length > 1 && timers.every(t =>
+    t.dataset.mode === (clock.playing ? 'playing' : 'paused'));
+  const label = apart ? 'Разное время' : together ? 'Синхронно' : 'На связи';
+  if ($('status').textContent !== label) $('status').textContent = label;
+  $('status').parentElement.classList.toggle('drift', apart);
+}
+function reportTime() {
+  if (!online() || !clock) return;
+  const ready = $('externalPrompt').hidden && !waitingForClick && !video.error &&
+    video.readyState >= 2 && Number.isFinite(video.currentTime);
+  const position = ready ? Math.floor(video.currentTime) : null;
+  const mode = !ready ? 'pending' : video.paused ? 'paused' : video.readyState < 3 ? 'buffering' : 'playing';
+  updateTime($('time-'+me), mode, position);
+  syncBadge();
+  if ($('members').childElementCount < 2 || ws.bufferedAmount > 6400) return;
+  const now = performance.now();
+  if (lastReport && lastReport.mode === mode && lastReport.position === position &&
+      lastReport.revision === clock.revision && now - lastReport.sent < 2000) return;
+  send({type:'progress', source:clock.source.id, revision:clock.revision, position, mode});
+  lastReport = {position, mode, revision:clock.revision, sent:now};
+}
+setInterval(reportTime, 250);
 function roster(data) {
   host=data.host;
   $('roomName').textContent=$('roomName').title=data.title;
   document.title=`${data.title} — Киновечер`;
   $('rename').hidden=$('choose').hidden=me!==host;
   $('count').textContent=data.members.length;
-  $('members').replaceChildren();
+  lastReport = null;
+  const rows = document.createDocumentFragment();
   for (const m of data.members) {
     const li=document.createElement('li');
     li.innerHTML=`<div class="person" id="avatar-${m.id}">${face(m.icon)}</div><span class="who"></span>${m.id===host?`<i class="crown" title="Ведущий">${icon('crown')}</i>`:''}<div class="spacer"></div><i class="mini-mic ${m.mic?'active':''}" title="Микрофон ${m.mic?'включён':'выключен'}">${icon(m.mic?'mic':'micOff')}</i>`;
@@ -64,8 +122,17 @@ function roster(data) {
       $('myFace').dataset.icon=m.icon;
       $('myFace').dataset.name=m.name;
     }
-    $('members').append(li);
+    const timer = $('time-'+m.id) || document.createElement('span');
+    if (!timer.id) {
+      timer.id = 'time-'+m.id;
+      timer.className = 'member-time';
+      timer.setAttribute('role','timer');
+      updateTime(timer,'pending',null);
+    }
+    li.querySelector('.mini-mic').before(timer);
+    rows.append(li);
   }
+  $('members').replaceChildren(rows);
 }
 function connect() {
   clearTimeout(reconnect);
@@ -84,6 +151,7 @@ function connect() {
       changeStatus('online');roster(msg);applyState(msg.state,true);historyUI(msg.history);
     } else if (msg.type==='members') roster(msg);
     else if (msg.type==='state') applyState(msg);
+    else if (msg.type==='progress') receiveTime(msg);
     else if (msg.type==='chat') appendMessage(msg);
     else if (msg.type==='link_ready') probeLink(msg.source);
     else if (msg.type==='link_error') rejectLink(msg.reason);

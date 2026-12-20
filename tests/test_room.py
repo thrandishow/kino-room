@@ -336,3 +336,101 @@ def test_reject_unsafe_links_before_broadcast(api):
             assert read(a,'link_error')['reason']=='url',url
         send(b,type='ping',echo=1)
         assert read(b,'state')['source']==info['state']['source']
+
+
+def test_playhead_reports_are_individual_not_room_controls(api):
+    first = api.post('/api/rooms').json()['id']
+    other = api.post('/api/rooms').json()['id']
+    with viewer(api, first) as (a, host), viewer(api, first) as (b, guest), viewer(api, other) as (c, _):
+        read(a, 'members')
+        # The sender supplies neither a trusted member ID nor the room clock.
+        send(b, type='progress', id=host['id'], source='sintel', revision=0,
+             position=3723, mode='paused')
+        # A ping on the same connection fences the report before we inspect other sockets.
+        send(b, type='ping', echo=2)
+        assert read(b, 'state')['echo'] == 2
+        send(a, type='ping', echo=1)
+        reported = read(a, 'progress')
+        assert reported == {'type': 'progress', 'id': guest['id'], 'source': 'sintel',
+                            'revision': 0, 'position': 3723, 'mode': 'paused'}
+        for socket in (a, b, c):
+            if socket is not a:
+                send(socket, type='ping', echo=1)
+            status = read(socket, 'state')
+            assert status['position'] == 0 and not status['playing'] and status['revision'] == 0
+
+
+def test_playhead_rejects_stale_or_invalid_samples(api):
+    room = api.post('/api/rooms').json()['id']
+    with viewer(api, room) as (a, host), viewer(api, room) as (b, _):
+        read(a, 'members')
+        send(a, type='trailer')
+        read(a, 'state')
+        state = read(b, 'state')
+        sample = dict(type='progress', source=state['source']['id'], revision=state['revision'],
+                      position=31, mode='playing')
+        for change in ({'source': 'sintel'}, {'revision': 0}, {'revision': True},
+                       {'position': -1}, {'position': 999999999}, {'position': True},
+                       {'position': '31'}, {'position': None}, {'mode': ['invalid']},
+                       {'mode': '<svg>'}, {'mode': 'pending'}):
+            send(a, **{**sample, **change})
+        send(a, **sample)
+        packet = read(b, 'progress')
+        assert packet == {**sample, 'id': host['id']}
+        send(a, type='ping', echo=3)
+        assert read(a, 'state')['echo'] == 3
+        send(b, type='ping', echo=4)
+        assert read(b, 'state')['echo'] == 4
+
+
+def test_playhead_limits_bursts_without_blocking_controls(monkeypatch):
+    from kino import room as model
+    from types import SimpleNamespace
+
+    tick = [0.0]
+    monkeypatch.setattr(model, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+    room = model.Room()
+    a = room.join({})
+    b = room.join({})
+    b.queue.get_nowait()  # welcome
+    sample = dict(type='progress', source='sintel', revision=0, position=55, mode='playing')
+    for _ in range(80):
+        room.handle(a, sample)
+    room.handle(a, dict(type='control', source='sintel', position=9, playing=False))
+    assert b.queue.get_nowait()['type'] == 'progress'
+    assert b.queue.get_nowait()['type'] == 'state'
+    tick[0] += .25
+    room.handle(a, {**sample, 'revision': 1, 'position': None, 'mode': 'pending'})
+    assert b.queue.get_nowait()['position'] is None
+    assert b.queue.empty()
+
+
+def test_progress_cannot_crowd_out_pause_and_seek_for_slow_viewer(monkeypatch):
+    from kino import room as model
+    from types import SimpleNamespace
+
+    def drain(member):
+        return [member.queue.get_nowait() for _ in range(member.queue.qsize())]
+
+    now = 0.0
+    monkeypatch.setattr(model, 'time', SimpleNamespace(monotonic=lambda: now))
+    room = model.Room()
+    room.set_clock(0, True)
+    slow, *peers = [room.join({}) for _ in range(8)]
+    for member in room.members.values():
+        drain(member)  # welcome and roster updates
+
+    for _ in range(10):
+        now += .25
+        for peer in peers:
+            room.handle(peer, dict(type='progress', source='sintel', revision=room.revision,
+                                   position=int(now), mode='playing'))
+        for peer in peers:  # Only the slow viewer's writer is stalled.
+            assert len(drain(peer)) == len(peers) - 1
+
+    for position in (now, 42):
+        room.handle(peers[0], dict(type='control', source='sintel', position=position, playing=False))
+    messages = drain(slow)
+    assert any(m['type'] == 'progress' for m in messages)
+    assert [(m['playing'], m['position']) for m in messages if m['type'] == 'state'] == [
+        (False, now), (False, 42)]

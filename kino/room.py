@@ -55,14 +55,15 @@ class Member:
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=64))
     reserved: int = 0
+    next_progress: float = 0.0
     upload_reader: asyncio.Task | None = None
 
     def public(self):
         return {"id": self.id, "name": self.name, "icon": self.icon, "mic": self.mic}
 
     def push(self, msg):
-        # Shed late audio rather than building up latency for control messages.
-        if isinstance(msg, bytes) and self.queue.qsize() >= 12:
+        # Shed late audio and progress to leave room for playback controls.
+        if self.queue.qsize() >= 12 and (isinstance(msg, bytes) or msg.get("type") == "progress"):
             return
         if not self.queue.full():
             self.queue.put_nowait(msg)
@@ -126,6 +127,24 @@ class Room:
             pos, playing = event.get("position"), event.get("playing")
             if type(pos) in (float, int) and 0 <= pos <= 604800 and type(playing) is bool:
                 self.set_clock(pos, playing)
+        elif kind == "progress":
+            # A local observation is not a seek. Reject old samples even when
+            # a built-in movie has been selected again under the same ID.
+            revision, mode, pos = event.get("revision"), event.get("mode"), event.get("position")
+            if (event.get("source") != self.source["id"] or type(revision) is not int
+                    or revision != self.revision):
+                return
+            if mode == "pending":
+                if pos is not None:
+                    return
+            elif mode not in ("playing", "paused", "buffering") or type(pos) is not int or not 0 <= pos <= 604800:
+                return
+            now = time.monotonic()
+            if now < member.next_progress:
+                return
+            member.next_progress = now + .15
+            self.broadcast({"type": "progress", "id": member.id, "source": self.source["id"],
+                            "revision": revision, "position": pos, "mode": mode}, exclude=member)
         elif kind == "mic" and type(event.get("on")) is bool:
             member.mic = event["on"]
             self.broadcast({"type": "members", **self.roster()})

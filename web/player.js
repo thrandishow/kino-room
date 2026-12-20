@@ -17,11 +17,30 @@ function timeUI() {
     paint(seek);
   }
 }
+// The native subtitle renderer cannot see our overlay. On a small
+// player the space below the central play button is already occupied.
+function placeCaptions() {
+  const cues = video.querySelector('track')?.track.cues;
+  if (!cues) return;
+  const line = stage.classList.contains('idle') ? 85 : stage.clientHeight < 380 ? 22 : 66;
+  for (const cue of cues) {
+    if (cue.line === line) continue;
+    cue.snapToLines = false;
+    cue.line = line;
+  }
+}
+new ResizeObserver(placeCaptions).observe(stage);
 function showControls() {
-  stage.classList.remove('idle');
+  if (stage.classList.contains('idle')) {
+    stage.classList.remove('idle');
+    placeCaptions();
+  }
   clearTimeout(idleTimer);
   idleTimer = setTimeout(()=>{
-    if (!video.paused && !dragging && !document.querySelector('.controls :focus-visible')) stage.classList.add('idle');
+    if (!video.paused && !dragging && !document.querySelector('.controls :focus-visible')) {
+      stage.classList.add('idle');
+      placeCaptions();
+    }
   },2500);
 }
 function playUI() {
@@ -38,6 +57,7 @@ function notice(text='') {
 }
 function setSubs() {
   if (video.textTracks.length) video.textTracks[0].mode = cc ? 'showing' : 'disabled';
+  if (cc) placeCaptions();
   $('captions').setAttribute('aria-pressed',String(cc));
 }
 function loadSource(source) {
@@ -55,6 +75,7 @@ function loadSource(source) {
   if (isMovie) {
     const track = document.createElement('track');
     track.kind = 'subtitles'; track.srclang = 'ru'; track.src = '/static/ru.vtt'; track.label = 'Русский';
+    track.onload = placeCaptions;
     video.append(track); setSubs();
   }
   $('filmTitle').textContent = $('filmTitle').title = source.title;
@@ -108,6 +129,7 @@ function applyState(state,initial=false) {
   const jump = initial || change || clock.revision !== state.revision;
   const delay = state.echo === undefined ? 0 : clip((now-state.echo)/2,0,800);
   clock = {...state,arrived:now-delay};
+  if (change || initial) resetTimes();
   if (change) loadSource(state.source);
   align(jump);
 }
